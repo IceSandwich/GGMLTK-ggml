@@ -646,6 +646,10 @@ set (GGML_PUBLIC_HEADERS
      ${CMAKE_CURRENT_SOURCE_DIR}/../include/ggml/ggml-alloc.h
      ${CMAKE_CURRENT_SOURCE_DIR}/../include/ggml/ggml-backend.h)
 
+if (GGML_CUDA)
+    list(APPEND GGML_PUBLIC_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/../src/ggml-cuda.h)
+endif(GGML_CUDA)
+
 set_target_properties(${TARGET} PROPERTIES
                       PUBLIC_HEADER "${GGML_PUBLIC_HEADERS}")
 

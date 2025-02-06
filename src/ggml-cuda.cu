@@ -50,6 +50,152 @@
 
 static_assert(sizeof(half) == sizeof(ggml_fp16_t), "wrong fp16 size");
 
+#define CUDA_FLASH_ATTENTION_BLOCK_SIZE 32
+
+template<int block_size>
+static __global__ void flash_attn_f32(const float *q, const float *k, const float *v, float *dst, float kq_scale,
+    int d_head, int seq_len, int num_heads) {
+    const int head = blockIdx.x / seq_len;
+    const int head_size = d_head * seq_len;
+    const int s = blockIdx.x % seq_len;
+    const int tid = threadIdx.x;
+
+    extern __shared__  char work_data[];
+    float *S = (float *)work_data; // theorical sequent length: 12848, due memory per block limit
+    float *warp_data = (float *)(work_data + seq_len * sizeof(float));
+
+    // QK^T
+    for (int is = tid; is < seq_len; is += block_size) {
+        S[is] = 0.0f;
+        int key_offset = is * d_head + head * head_size;
+        int query_offset = s * d_head + head * head_size;
+        for (int d = 0; d < d_head; d++) {
+            S[is] += k[key_offset + d] * q[query_offset + d];
+        }
+        S[is] *= kq_scale;
+    }
+
+    __syncthreads();
+
+    float max_val = -INFINITY;
+    // get the max
+    for (int is = tid; is < seq_len; is += block_size) {
+        max_val = fmaxf(max_val, S[is]);
+    }
+
+    max_val = warp_reduce_max(max_val);
+    { // get max from all threads
+        int warp_id = threadIdx.x / WARP_SIZE;
+        int lane_id = threadIdx.x % WARP_SIZE;
+        if (lane_id == 0) {
+            warp_data[warp_id] = max_val;
+        }
+        __syncthreads();
+        max_val = warp_data[lane_id];
+        max_val = warp_reduce_max(max_val);
+    }
+
+    // softmax(QK^T)
+    float sum = 0.0f;
+    for (int is = tid; is < seq_len; is += block_size) {
+        const float val = expf(S[is] - max_val);
+        S[is] = val;
+        sum += val;
+    }
+
+    sum = warp_reduce_sum(sum);
+    { // sum partials
+        int warp_id = threadIdx.x / WARP_SIZE;
+        int lane_id = threadIdx.x % WARP_SIZE;
+        if (lane_id == 0) {
+            warp_data[warp_id] = sum;
+        }
+        __syncthreads();
+        sum = warp_data[lane_id];
+        sum = warp_reduce_sum(sum);
+    }
+
+    float inv_sum = 1.0f / sum;
+    for (int is = tid; is < seq_len; is += block_size) {
+        S[is] *= inv_sum;
+    }
+
+    __syncthreads();
+    // softmax(QK^T)V
+    for (int d = tid; d < d_head; d += block_size) {
+        int dst_index = d + s * d_head + head * head_size;
+        int value_offset = d * seq_len + head * head_size;
+        dst[dst_index] = 0.0f;
+        for (int ic = 0; ic < seq_len; ic++) {
+            dst[dst_index] += v[value_offset + ic] * S[ic];
+        }
+    }
+}
+
+static void flash_attn_f32_cuda(const float *q, const float *k, const float *v, float *dst, float kq_scale, const int d_head, const int seq_len, const int num_heads, cudaStream_t stream) {
+    int sram_memory_size = seq_len * sizeof(float) + WARP_SIZE * sizeof(float);
+    int num_blocks = num_heads * seq_len;
+    flash_attn_f32<CUDA_FLASH_ATTENTION_BLOCK_SIZE> << <num_blocks, CUDA_FLASH_ATTENTION_BLOCK_SIZE, sram_memory_size, stream >> > (
+        q, k, v, dst, kq_scale, d_head, seq_len, num_heads);
+}
+
+inline void ggml_cuda_flash_attn(ggml_backend_cuda_context &ctx, ggml_tensor* dst) {
+    const ggml_tensor *Q = dst->src[0];
+    const ggml_tensor *K = dst->src[1];
+    const ggml_tensor *V = dst->src[2];
+    ggml_tensor *KQV = dst;
+
+    GGML_ASSERT(Q->type == GGML_TYPE_F32);
+    GGML_ASSERT(K->type == GGML_TYPE_F32);
+    GGML_ASSERT(V->type == GGML_TYPE_F32);
+    GGML_ASSERT(KQV->type == GGML_TYPE_F32);
+
+    //GGML_ASSERT(Q->backend == ggml_backend_type::GGML_BACKEND_TYPE_GPU);
+    //GGML_ASSERT(K->backend == ggml_backend_type::GGML_BACKEND_TYPE_GPU);
+    //GGML_ASSERT(V->backend == ggml_backend_type::GGML_BACKEND_TYPE_GPU);
+    //GGML_ASSERT(KQV->backend == ggml_backend_type::GGML_BACKEND_TYPE_GPU);
+
+    const int id = ctx.device;
+    ggml_cuda_set_device(id);
+    const cudaStream_t main_stream = ctx.stream(id, 0);
+
+    //ggml_tensor_extra_gpu *src0_extra = (ggml_tensor_extra_gpu *)Q->extra;
+    //ggml_tensor_extra_gpu *src1_extra = (ggml_tensor_extra_gpu *)K->extra;
+    //ggml_tensor_extra_gpu *src2_extra = (ggml_tensor_extra_gpu *)V->extra;
+    //ggml_tensor_extra_gpu *dst_extra = (ggml_tensor_extra_gpu *)KQV->extra;
+
+    const int64_t d_head = Q->ne[0];
+    const int64_t sequence_length = Q->ne[1];
+    const int64_t num_heads = Q->ne[2];
+
+    GGML_ASSERT(Q->ne[0] == d_head);
+    GGML_ASSERT(K->ne[0] == d_head);
+    GGML_ASSERT(V->ne[1] == d_head);
+
+    GGML_ASSERT(Q->ne[1] == sequence_length);
+    GGML_ASSERT(K->ne[1] == sequence_length);
+    GGML_ASSERT(V->ne[0] == sequence_length);
+
+    GGML_ASSERT(Q->ne[2] == num_heads);
+    GGML_ASSERT(K->ne[2] == num_heads);
+    GGML_ASSERT(V->ne[2] == num_heads);
+
+    float KQ_scale = 1.0f / sqrtf((float)d_head);
+
+    //flash_attn_f32_cuda(
+    //    (float *)src0_extra->data_device[id], // Query
+    //    (float *)src1_extra->data_device[id], // Key
+    //    (float *)src2_extra->data_device[id], // Value
+    //    (float *)dst_extra->data_device[id], // dst
+    //    KQ_scale, d_head, sequence_length, num_heads, main_stream);
+    flash_attn_f32_cuda(
+        static_cast<const float *>(Q->data),
+        static_cast<const float * > (K->data),
+        static_cast<const float*>(V->data),
+        static_cast<float*>(dst->data),
+        KQ_scale, d_head, sequence_length, num_heads, main_stream);
+}
+
 static void ggml_cuda_default_log_callback(enum ggml_log_level level, const char * msg, void * user_data) {
     GGML_UNUSED(level);
     GGML_UNUSED(user_data);
@@ -2299,6 +2445,9 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
             break;
         case GGML_OP_FLASH_ATTN_EXT:
             ggml_cuda_flash_attn_ext(ctx, dst);
+            break;
+        case GGML_OP_FLASH_ATTN_LAGACY:
+            ggml_cuda_flash_attn(ctx, dst);
             break;
         default:
             return false;

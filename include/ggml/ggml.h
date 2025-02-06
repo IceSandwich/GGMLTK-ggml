@@ -230,7 +230,7 @@
 #define GGML_MAX_CONTEXTS       64
 #define GGML_MAX_SRC            10
 #ifndef GGML_MAX_NAME
-#define GGML_MAX_NAME           64
+#define GGML_MAX_NAME           128
 #endif
 #define GGML_MAX_OP_PARAMS      64
 #define GGML_DEFAULT_N_THREADS  4
@@ -481,6 +481,7 @@ extern "C" {
         GGML_OP_ARGSORT,
         GGML_OP_LEAKY_RELU,
 
+        GGML_OP_FLASH_ATTN_LAGACY,
         GGML_OP_FLASH_ATTN_EXT,
         GGML_OP_FLASH_ATTN_BACK,
         GGML_OP_SSM_CONV,
@@ -1769,6 +1770,13 @@ extern "C" {
             struct ggml_tensor  * mask,
             float                 scale,
             float                 max_bias);
+
+    GGML_API struct ggml_tensor * ggml_flash_attn_lagacy(
+            struct ggml_context * ctx,
+            struct ggml_tensor *q,
+            struct ggml_tensor *k,
+            struct ggml_tensor *v
+        );
 
     GGML_API void ggml_flash_attn_ext_set_prec(
             struct ggml_tensor * a,
