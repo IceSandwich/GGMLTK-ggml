@@ -2,7 +2,8 @@
 
 #define MAX_GRIDDIM_X 0x7FFFFFFF
 
-static __global__ void scale_f32(const float * x, float * dst, const float scale, const float bias, const int64_t nelements) {
+template <typename dtype>
+static __global__ void scale_f32(const dtype* x, dtype* dst, const dtype scale, const dtype bias, const int64_t nelements) {
     int64_t tid = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
     int64_t stride = (int64_t)blockDim.x * (int64_t)gridDim.x;
 
@@ -11,9 +12,10 @@ static __global__ void scale_f32(const float * x, float * dst, const float scale
     }
 }
 
-static void scale_f32_cuda(const float * x, float * dst, const float scale, const float bias, const int64_t nelements, cudaStream_t stream) {
+template <typename dtype = float>
+static void scale_f32_cuda(const dtype* x, dtype* dst, const dtype scale, const dtype bias, const int64_t nelements, cudaStream_t stream) {
     const int64_t num_blocks = (nelements + CUDA_SCALE_BLOCK_SIZE - 1) / CUDA_SCALE_BLOCK_SIZE;
-    scale_f32<<<MIN(MAX_GRIDDIM_X, num_blocks), CUDA_SCALE_BLOCK_SIZE, 0, stream>>>(x, dst, scale, bias, nelements);
+    scale_f32<dtype><<<MIN(MAX_GRIDDIM_X, num_blocks), CUDA_SCALE_BLOCK_SIZE, 0, stream>>>(x, dst, scale, bias, nelements);
 }
 
 void ggml_cuda_op_scale(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
@@ -22,13 +24,22 @@ void ggml_cuda_op_scale(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     float * dst_d = (float *)dst->data;
     cudaStream_t stream = ctx.stream();
 
-    GGML_ASSERT(src0->type == GGML_TYPE_F32);
-    GGML_ASSERT( dst->type == GGML_TYPE_F32);
+    //GGML_ASSERT(src0->type == GGML_TYPE_F32);
+    //GGML_ASSERT( dst->type == GGML_TYPE_F32);
+    ID_GGML_ADAPTER_ASSERT
 
     float scale;
     float bias;
     memcpy(&scale, (float *) dst->op_params + 0, sizeof(float));
     memcpy(&bias,  (float *) dst->op_params + 1, sizeof(float));
 
-    scale_f32_cuda(src0_d, dst_d, scale, bias, ggml_nelements(src0), stream);
+    if (src0->type == GGML_TYPE_BF16) {
+        scale_f32_cuda<__nv_bfloat16>((const __nv_bfloat16*)src0_d, (__nv_bfloat16*)dst_d, __nv_bfloat16(scale), __nv_bfloat16(bias), ggml_nelements(src0), stream);
+    }
+    else if (src0->type == GGML_TYPE_F16) {
+        scale_f32_cuda<half>((const half*)src0_d, (half*)dst_d, half(scale), half(bias), ggml_nelements(src0), stream);
+    }
+    else {
+        scale_f32_cuda(src0_d, dst_d, scale, bias, ggml_nelements(src0), stream);
+    }
 }

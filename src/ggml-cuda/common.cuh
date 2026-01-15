@@ -100,6 +100,16 @@
 #define GGML_CUDA_CC_IS_QY2(cc)      (cc >= GGML_CUDA_CC_QY2 && cc < GGML_CUDA_CC_PH1)
 #define GGML_CUDA_CC_IS_PH1(cc)      (cc >= GGML_CUDA_CC_PH1)
 
+#define ID_GGML_ADAPTER_ASSERT GGML_ASSERT(src0->type == dst->type); GGML_ASSERT(src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16 || src0->type == GGML_TYPE_BF16);
+#define ID_GGML_ADAPTER_CALL2(func, src_d, dst_d, ...) \
+    if (src0->type == GGML_TYPE_BF16) { \
+        func<nv_bfloat16>((const nv_bfloat16*)src_d, (nv_bfloat16*)dst_d, __VA_ARGS__); \
+    } else if (src0->type == GGML_TYPE_F16) { \
+        func<half>((const half*)src_d, (half*)dst_d, __VA_ARGS__); \
+    } else { \
+        func<float>((const float*)src0_d, (float*)dst_d, __VA_ARGS__); \
+    }
+
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 11070
 #    define GGML_CUDA_USE_CUB
 #endif  // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 11070

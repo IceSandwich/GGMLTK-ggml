@@ -516,6 +516,15 @@ void ggml_cuda_op_soft_max(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     } else {
         soft_max_f32_cuda(src0_d, (const float *) src1_d, (const float *) src2_d, dst_d, params, stream, ctx);
     }
+    //if (src0->type == GGML_TYPE_BF16) {
+    //    soft_max_f32_cuda<__nv_bfloat16>((const __nv_bfloat16*)src0_d, (const __nv_bfloat16*)src1_d, (const __nv_bfloat16*)src2_d, (__nv_bfloat16*)dst_d, params, stream);
+    //}
+    //else if (src0->type == GGML_TYPE_F16) {
+    //    soft_max_f32_cuda<half>((const half*)src0_d, (const half*)src1_d, (const half*)src2_d, (half*)dst_d, params, stream);
+    //}
+    //else {
+    //    soft_max_f32_cuda(src0_d, (const float*)src1_d, (const float*)src2_d, dst_d, params, stream);
+    //}
 }
 
 void ggml_cuda_op_soft_max_back(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {

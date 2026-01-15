@@ -54,6 +54,7 @@ if (CUDAToolkit_FOUND)
             endif()
         endif()
     endif()
+    message(STATUS "Using CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
 
     enable_language(CUDA)
 
@@ -130,6 +131,11 @@ if (CUDAToolkit_FOUND)
                             )
 
     add_compile_definitions(GGML_CUDA_PEER_MAX_BATCH_SIZE=${GGML_CUDA_PEER_MAX_BATCH_SIZE})
+
+    if (GGML_CUDA_CUTLASS)
+        target_include_directories(ggml-cuda PRIVATE "${CMAKE_CURRENT_LIST_DIR}/vendors/cutlass/include")
+        message(STATUS "ggml-cuda: Use CUTLASS.")
+    endif()
 
     if (GGML_CUDA_GRAPHS)
         add_compile_definitions(GGML_CUDA_USE_GRAPHS)
@@ -249,10 +255,19 @@ if (CUDAToolkit_FOUND)
 
     list(JOIN   CUDA_CXX_FLAGS " " CUDA_CXX_FLAGS_JOINED)  # pass host compiler flags as a single argument
 
+    if (GGML_CUDA_OPTIFOR50)
+         list(APPEND CUDA_FLAGS -std=c++17 --generate-code=arch=compute_120a,code=[sm_120a] --generate-code=arch=compute_120a,code=[compute_120a] --expt-relaxed-constexpr -ftemplate-backtrace-limit=0)
+         list(APPEND CUDA_CXX_FLAGS_JOINED "/EHsc /Zc:__cplusplus /bigobj /wd4819 /fp:strict")
+         if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+             list(APPEND CUDA_CXX_FLAGS_JOINED "-Ob2")
+         endif()
+    endif()
+
     if (NOT CUDA_CXX_FLAGS_JOINED STREQUAL "")
         list(APPEND CUDA_FLAGS -Xcompiler ${CUDA_CXX_FLAGS_JOINED})
     endif()
 
+    message(STATUS "CUDA Compile Flag: ${CUDA_FLAGS}")
     target_compile_options(ggml-cuda PRIVATE "$<$<COMPILE_LANGUAGE:CUDA>:${CUDA_FLAGS}>")
 else()
     message(FATAL_ERROR "CUDA Toolkit not found")
