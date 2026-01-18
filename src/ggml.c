@@ -7598,3 +7598,35 @@ bool ggml_threadpool_params_match(const struct ggml_threadpool_params * p0, cons
     if (p0->strict_cpu     != p1->strict_cpu )    return false;
     return memcmp(p0->cpumask, p1->cpumask, GGML_MAX_N_THREADS) == 0;
 }
+
+
+struct ggml_object* icediffusion_context_get_last_object(const struct ggml_context* ctx) {
+    return ctx->objects_end;
+}
+
+void icediffusion_context_clear_objects_after(struct ggml_context* ctx, struct ggml_object* position) {
+    // each object defined in ctx->mem_buffer:  [ header, data ], sizeof(header) = GGML_OBJECT_SIZE, sizeof(data) = obj->size
+    // link data structure
+    position->next = NULL;
+    ctx->objects_end = position;
+}
+
+struct ggml_object* icediffusion_get_next_tensor_in_ctx_buffer(const struct ggml_object* position) {
+    struct ggml_object* cur = position->next;
+    while (cur != NULL && cur->type != GGML_OBJECT_TYPE_TENSOR) {
+        cur = cur->next;
+    }
+
+    if (cur == NULL) return NULL;
+    if (cur->type == GGML_OBJECT_TYPE_TENSOR) return cur;
+    return NULL;
+}
+
+struct ggml_tensor* icediffusion_object_to_tensor(const struct ggml_context* ctx, const struct ggml_object* obj) {
+    if (obj->type != GGML_OBJECT_TYPE_TENSOR) {
+        return NULL;
+    }
+
+    struct ggml_tensor* result = (struct ggml_tensor*)((char*)ctx->mem_buffer + obj->offs);
+    return result;
+}

@@ -2719,6 +2719,19 @@ extern "C" {
     GGML_API void                          ggml_threadpool_params_init   (struct ggml_threadpool_params * p, int n_threads);
     GGML_API bool                          ggml_threadpool_params_match  (const struct ggml_threadpool_params * p0, const struct ggml_threadpool_params * p1);
 
+
+
+    // get the last object defined in the context
+    GGML_API struct ggml_object* icediffusion_context_get_last_object(const struct ggml_context* ctx);
+
+    // delete all objects defined after `position`. noted that `position` will not be deleted.
+    GGML_API void icediffusion_context_clear_objects_after(struct ggml_context* ctx, struct ggml_object* position);
+
+    // return the tensor next to `position`, it usually created after `position`. return NULL if no next tensor.
+    GGML_API struct ggml_object* icediffusion_get_next_tensor_in_ctx_buffer(const struct ggml_object* position);
+
+    GGML_API struct ggml_tensor* icediffusion_object_to_tensor(const struct ggml_context* ctx, const struct ggml_object* obj);
+
 #ifdef  __cplusplus
 }
 #endif

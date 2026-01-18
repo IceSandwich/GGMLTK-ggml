@@ -253,15 +253,16 @@ if (CUDAToolkit_FOUND)
         list(APPEND CUDA_CXX_FLAGS /Zc:preprocessor)
     endif()
 
-    list(JOIN   CUDA_CXX_FLAGS " " CUDA_CXX_FLAGS_JOINED)  # pass host compiler flags as a single argument
-
     if (GGML_CUDA_OPTIFOR50)
-         list(APPEND CUDA_FLAGS -std=c++17 --generate-code=arch=compute_120a,code=[sm_120a] --generate-code=arch=compute_120a,code=[compute_120a] --expt-relaxed-constexpr -ftemplate-backtrace-limit=0)
-         list(APPEND CUDA_CXX_FLAGS_JOINED "/EHsc /Zc:__cplusplus /bigobj /wd4819 /fp:strict")
-         if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-             list(APPEND CUDA_CXX_FLAGS_JOINED "-Ob2")
-         endif()
+        message(STATUS "Enable opti for 50")
+        list(APPEND CUDA_FLAGS -std=c++17 --generate-code=arch=compute_120a,code=[sm_120a] --generate-code=arch=compute_120a,code=[compute_120a] --expt-relaxed-constexpr -ftemplate-backtrace-limit=0)
+        list(APPEND CUDA_CXX_FLAGS "/EHsc /Zc:__cplusplus /bigobj /wd4819 /fp:strict")
+        if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+            list(APPEND CUDA_CXX_FLAGS "-Ob2")
+        endif()
     endif()
+
+    list(JOIN   CUDA_CXX_FLAGS " " CUDA_CXX_FLAGS_JOINED)  # pass host compiler flags as a single argument
 
     if (NOT CUDA_CXX_FLAGS_JOINED STREQUAL "")
         list(APPEND CUDA_FLAGS -Xcompiler ${CUDA_CXX_FLAGS_JOINED})
